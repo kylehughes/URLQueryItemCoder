@@ -27,6 +27,7 @@ public struct URLQueryItemEncoder {
     /// - Parameter keyStrategy: The strategy to use for encoding keys on keyed containers.
     /// - Parameter nonConformingFloatStrategy: The strategy to use for encoding non-`URLQueryItem`-conforming
     ///   floating-point values (IEEE 754 infinity and NaN).
+    /// - Parameter unkeyedContainerStrategy: The strategy to use for encoding the keys of unkeyed containers.
     /// - Parameter outputFormatting: The formatting settings used on the output of the encoder.
     /// - Returns: A new, reusable `URLQueryItem` encoder.
     @inlinable
@@ -35,6 +36,7 @@ public struct URLQueryItemEncoder {
         dateStrategy: DateEncodingStrategy = .default,
         keyStrategy: KeyEncodingStrategy = .default,
         nonConformingFloatStrategy: NonConformingFloatEncodingStrategy = .default,
+        unkeyedContainerStrategy: UnkeyedContainerEncodingStrategy = .default,
         outputFormatting: OutputFormatting = .default
     ) {
         self.init(
@@ -42,7 +44,8 @@ public struct URLQueryItemEncoder {
                 dataStrategy: dataStrategy,
                 dateStrategy: dateStrategy,
                 keyStrategy: keyStrategy,
-                nonConformingFloatStrategy: nonConformingFloatStrategy
+                nonConformingFloatStrategy: nonConformingFloatStrategy,
+                unkeyedContainerStrategy: unkeyedContainerStrategy
             ),
             outputFormatting: outputFormatting
         )
@@ -65,7 +68,7 @@ public struct URLQueryItemEncoder {
     private func encode(
         _ container: EncodingContainer?,
         at key: String = String(),
-        into dictionaryRepresentation: inout [String: String?]
+        into queryItems: inout [URLQueryItem]
     ) {
         guard let container else {
             return
@@ -77,28 +80,28 @@ public struct URLQueryItemEncoder {
         case let .keyed(keyedContainer):
             if keyedContainer.children.isEmpty {
                 if !key.isEmpty {
-                    dictionaryRepresentation[key] = String()
+                    queryItems.append(URLQueryItem(name: key, value: String()))
                 }
             } else {
                 for (subKey, childContainer) in keyedContainer.children {
                     let nextKey = "\(key)\(separator)\(subKey)"
-                    encode(childContainer, at: nextKey, into: &dictionaryRepresentation)
+                    encode(childContainer, at: nextKey, into: &queryItems)
                 }
             }
         case let .lowLevelEncoder(lowLevelEncoder):
             guard let childContainer = lowLevelEncoder.container else {
                 preconditionFailure("Nothing was never encoded to nested low level encoder.")
             }
-            encode(childContainer, at: key, into: &dictionaryRepresentation)
+            encode(childContainer, at: key, into: &queryItems)
         case let .singleValue(singleValueContainer):
             switch singleValueContainer.storage {
             case let .container(childContainer):
-                encode(childContainer, at: key, into: &dictionaryRepresentation)
+                encode(childContainer, at: key, into: &queryItems)
             case let .primitive(value):
                 if let value {
-                    dictionaryRepresentation[key] = String(describing: value)
+                    queryItems.append(URLQueryItem(name: key, value: String(describing: value)))
                 } else if !key.isEmpty {
-                    dictionaryRepresentation.updateValue(nil, forKey: key)
+                    queryItems.append(URLQueryItem(name: key, value: nil))
                 }
             case .none:
                 preconditionFailure("Value was never encoded to single value container.")
@@ -106,8 +109,17 @@ public struct URLQueryItemEncoder {
         case let .unkeyed(unkeyedContainer):
             for index in unkeyedContainer.children.indices {
                 let childContainer = unkeyedContainer.children[index]
-                let nextKey = "\(key)\(separator)\(index)"
-                encode(childContainer, at: nextKey, into: &dictionaryRepresentation)
+                let nextKey: String
+                
+                switch strategies.unkeyedContainerStrategy {
+                case .ordered:
+                    nextKey = "\(key)\(separator)\(index)"
+                case .repeated:
+                    // There is no key to repeat at the top level, so elements fall back to their index.
+                    nextKey = key.isEmpty ? "\(index)" : key
+                }
+                
+                encode(childContainer, at: nextKey, into: &queryItems)
             }
         }
     }
@@ -125,11 +137,9 @@ extension URLQueryItemEncoder: TopLevelEncoder {
     public func encode(_ value: some Encodable) throws -> [URLQueryItem] {
         let container = try EncodingContainer.encodeWithSpecialTreatment(value, at: [], using: strategies)
         
-        var dictionaryRepresentation: [String: String?] = [:]
+        var queryItems: [URLQueryItem] = []
         
-        encode(container, into: &dictionaryRepresentation)
-        
-        let queryItems = dictionaryRepresentation.map(URLQueryItem.init)
+        encode(container, into: &queryItems)
         
         if outputFormatting.contains(.sortedKeys) {
             return queryItems.sorted { $0.name < $1.name }

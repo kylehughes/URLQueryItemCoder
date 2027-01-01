@@ -75,6 +75,15 @@ let queryItems = try! encoder.encode(query)
 // ]
 ```
 
+#### Arrays
+
+By default, array elements are encoded with indexed keys (e.g. `filter.0=A&filter.1=B`). Use the `.repeated` strategy
+to repeat the key instead (e.g. `filter=A&filter=B`), as many web APIs expect.
+
+```swift
+let encoder = URLQueryItemEncoder(unkeyedContainerStrategy: .repeated)
+```
+
 ### Decoding
 
 `URLQueryItemDecoder` can be configured through its initializer or `strategy` property.
